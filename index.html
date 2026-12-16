@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Horizon Shift — Racer</title>
+  <style>
+    :root {
+      --bg:#0b1020;
+      --panel:rgba(12,18,34,0.85);
+      --accent:#ffb24a;
+      --accent2:#5ee6a8;
+      --danger:#ff6b6b;
+      --success:#4dff7a;
+      --text:#eef3ff;
+      --muted:#a9b6d3;
+    }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    html, body { height:100%; overflow:hidden; background:var(--bg); font-family:"Segoe UI",system-ui,sans-serif; color:var(--text); }
+    #game {display:block; width:100vw; height:100vh; }
+    #hud {position:fixed; inset:0; pointer-events:none; }
+    .panel {background:var(--panel); border:1px solid var(--panel-border); backdrop-filter:blur(8px); border-radius:10px; box-shadow:0 4px 20px rgba(0,0,0,0.4); }
+    #topbar {position:absolute; top:12px; left:12px; right:12px; display:flex; gap:12px; align-items:center; justify-content:space-between; }
+    #title {font-size:18px; font-weight:700; letter-spacing:1px; }
+    #raceInfo {text-align:right; min-width:260px; }
+    #raceInfo .label { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; margin-bottom:4px; display:block; }
+    #raceInfo .time { font-size:24px; font-weight:700; color:var(--accent); margin-bottom:4px; display:block; }
+    #raceInfo .sub { font-size:11px; color:var(--muted); display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px; }
+    #raceInfo .sub span { color:var(--text); }
+    #status { position:absolute; bottom:12px; left:12px; background:var(--panel); border:1px solid var(--panel-border); padding:8px 12px; border-radius:8px; font-size:12px; }
+    #money { position:absolute; bottom:12px; right:12px; background:var(--panel); border:1px solid var(--panel-border); padding:8px 12px; border-radius:8px; font-size:12px; }
+    #money b { color:var(--accent); }
+    #controls {position:absolute; bottom:60px; left:12px; background:var(--panel); border:1px solid var(--panel-border); padding:12px; border-radius:8px; min-width:140px; }
+    #controls b { color:var(--text); display:block; margin-bottom:6px; }
+    #controls kbd { background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); padding:2px 6px; margin:2px; border-radius:3px; font-family:inherit; font-size:10px; }
+    #legend {position:absolute; bottom:60px; right:12px; background:var(--panel); border:1px solid var(--panel-border); padding:8px 12px; border-radius:8px; font-size:11px; }
+    .dot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:3px; vertical-align:middle; }
+    .dot.p1 { background:#5ee6a8; }
+    .dot.c1 { background:#ffcf6b; }
+    .dot.a1 { background:#ff7b7b; }
+    #raceBanner {position:absolute; top:60px; left:12px; background:var(--panel); border:1px solid var(--panel-border); padding:10px; border-radius:8px; display:none; min-width:200px; }
+    #raceBanner.visible { display:block; }
+    #raceBanner .name { font-size:16px; font-weight:700; color:var(--text); margin-bottom:4px; }
+    #raceBanner .desc { font-size:12px; color:var(--muted); margin-bottom:4px; }
+    #raceBanner .reward { font-size:13px; color:var(--accent); }
+    #countdown {position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--panel); border:2px solid var(--accent); padding:20px 30px; border-radius:12px; font-size:32px; color:var(--accent); min-width:150px; text-align:center; display:none; }
+    #countdown.visible { display:block; }
+    @media (max-width:600px) {
+      #raceInfo { min-width:0; }
+      #controls { min-width:120px; }
+      #legend { display:none; }
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div id="topbar">
+      <div id="title">Horizon Shift — Racer</div>
+      <div id="raceInfo">
+        <div class="label">Free Roam</div>
+        <div class="time" id="timeDisplay">00:00.0</div>
+        <div class="sub">
+          <span>Checkpoint <b id="cpDisplay">-</b></span>
+          <span>Penalty <b id="penaltyDisplay">0.0s</b></span>
+        </div>
+      </div>
+    </div>
+    <div id="status"></div>
+    <div id="money">Money: $<b id="moneyVal">0</b></div>
+    <div id="controls">
+      <b>Controls</b>
+      <kbd>W</kbd>/<kbd>↑</kbd> Accel | <kbd>S</kbd>/<kbd>↓</kbd> Brake | <kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> Steer
+      | <kbd>Space</kbd> Handbrake | <kbd>E</kbd> Race | <kbd>R</kbd> Reset
+    </div>
+    <div id="legend"><span><span class="dot p1"></span>You</span><span><span class="dot c1"></span>Commuter</span><span><span class="dot a1"></span>Aggressive</span></div>
+    <div id="raceBanner"><div class="name" id="raceName">Sunrise Sprint</div><div class="desc" id="raceDesc">Traffic-heavy loop</div><div class="reward" id="raceReward">Reward: $500</div></div>
+    <div id="countdown">3</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    // ---- CORE STATE ----
+    const race = { active:false, finished:false, startedAt:0, elapsed:0, penalty:0, checkpointIndex:0, bestTime:null, lastFinishTime:null, checkpoints:[], lapCount:1, totalLaps:1 };
+    const player = { x:0,z:0,yaw:0,speed:0,accel:0,steer:0,maxSpeed:40,maxReverse:12,friction:4,turn:1.8,mesh:null,spin:0,damageFlash:0,offRoad:false };
+    const economy = { money:0, earnedThisRace:0, raceRewards:{sprint:500} };
+    const trafficCars = []; const trafficGroup = new THREE.Group();
+
+    // ---- SIMPLE ROAD ----
+    const TILE = 40, ROAD_W = 16, HALF_ROAD = ROAD_W/2, GRID_MIN = -5, GRID_MAX = 5, WORLD_LIMIT = (GRID_MAX+1)*TILE;
+    const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xa9d6ff, 80, 300);
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.5, 400);
+    camera.position.set(0,18,-35); camera.lookAt(0,0,0);
+    const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false }); 
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+    renderer.setSize(window.innerWidth, window.innerHeight); 
+    renderer.shadowMap.enabled = true; renderer.setClearColor(0xa9d6ff, 1);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.6); scene.add(ambient);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(100,100,50); scene.add(sun);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(200,200), new THREE.MeshLambertMaterial({ color:0x6f8a63 })); ground.rotation.x = -Math.PI/2; scene.add(ground);
+
+    function addRoad() {
+      const mat = new THREE.MeshLambertMaterial({ color:0x3a3f48 });
+      for(let g=-5;g<=5;g++) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(40,16),mat); mesh.rotation.x = -Math.PI/2; mesh.position.set(g*40,0.02,0); scene.add(mesh);
+        const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(16,40),mat); mesh2.rotation.x = -Math.PI/2; mesh2.position.set(0,0.02,g*40); scene.add(mesh2);
+      }
+    }
+    addRoad();
+
+    function addTree(x,z) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.4,0.5,2,8), new THREE.MeshLambertMaterial({ color:0x7a5230 })); trunk.position.set(0,1,z); g.add(trunk);
+      const fol = new THREE.Mesh(new THREE.ConeGeometry(1.5,3,8), new THREE.MeshLambertMaterial({ color:0x3f8f4f })); fol.position.set(0,3.5,z); g.add(fol);
+      g.position.set(x,0,z); scene.add(g);
+    }
+    addTree(-60,0); addTree(60,0);
+
+    // ---- CHECKPOINT ----
+    function makeCheckpoint(x,z,wyaw,r=6) {
+      const g = new THREE.Group(); g.position.set(x,0,z); g.rotation.y = wyaw;
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.3,5,8), new THREE.MeshLambertMaterial({ color:0xffb24a })); g.add(c);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r-0.5,r,32,1,Math.PI,Math.PI), new THREE.MeshBasicMaterial({ color:0xffb24a,transparent:true,opacity:0.6 })); ring.rotation.x = -Math.PI/2; ring.rotation.z = Math.PI/2; ring.position.y = 0.08; g.add(ring);
+      const arrow = new THREE.Mesh(new THREE.PlaneGeometry(3,6), new THREE.MeshBasicMaterial({ color:0xffd088 })); arrow.rotation.x = -Math.PI/2; arrow.position.set(0,0.07,0); g.add(arrow);
+      scene.add(g); return { x,z,wyaw,r,mesh:g,passed:false };
+    }
+    function buildCourse() {
+      race.checkpoints = [
+        makeCheckpoint(0,-20,0,8),
+        makeCheckpoint(80,-20,Math.PI/2,8),
+        makeCheckpoint(80,0,Math.PI,8),
+        makeCheckpoint(0,0,Math.PI*3/2,8),
+        makeCheckpoint(0,-20,0,8) // finish/start
+      ];
+      race.checkpoints[0].passed = true;
+      race.checkpointIndex = 1;
+    }
+    buildCourse();
+
+    // ---- PLAYER ----
+    function resetPlayer() {
+      player.x = 0; player.z = -TILE*2; player.yaw = 0; player.speed = 0; player.spin = 0;
+      if(player.mesh) { player.mesh.position.set(player.x,0,player.z); player.mesh.rotation.y = player.yaw; }
+    }
+    resetPlayer();
+
+    // ---- INPUT ----
+    const keys = new Set();
+    const touchStart = { x:0, y:0 };
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      if(['w','a','s','d',' ','arrowup','arrowdown','arrowleft','arrowright','e','r',' '].includes(k)) {
+        e.preventDefault();
+        if(!keys.has(k)) keys.add(k);
+      }
+    });
+    window.addEventListener('keyup', e => {
+      const k = e.key.toLowerCase();
+      keys.delete(k);
+    });
+    window.addEventListener('pointerdown', () => { if(keys.has('e')) startRace(); });
+
+    // ---- GAMEPAD SUPPORT ----
+    window.addEventListener('gamepadconnected', () => { console.log('Gamepad connected'); });
+    window.addEventListener('gamepaddisconnected', () => { console.log('Gamepad disconnected'); });
+
+    function updatePlayer(dt) {
+      const up = keys.has('w')||keys.has('arrowup'), down = keys.has('s')||keys.has('arrowdown');
+      const left = keys.has('a')||keys.has('arrowleft'), right = keys.has('d')||keys.has('arrowright');
+      const handbrake = keys.has(' ');
+
+      let accel = 0;
+      if(up) accel += player.accel;
+      if(down) accel -= player.brake;
+      if(!up&&!down) { if(player.speed>0) accel -= player.friction; else if(player.speed<0) accel += player.friction; }
+      player.speed += accel*dt;
+      player.speed = Math.max(-player.maxReverse, Math.min(player.maxSpeed, player.speed));
+      if(!up&&!down&&Math.abs(player.speed)<0.3) player.speed = 0;
+
+      const speedNorm = Math.max(0, Math.min(1, Math.abs(player.speed)/player.maxSpeed));
+      const steerStr = player.turn*(0.3+0.7*(1-speedNorm));
+      let steer = 0;
+      if(left) steer += 1;
+      if(right) steer -= 1;
+
+      if(Math.abs(player.speed)>0.4) player.yaw += steer*steerStr*dt;
+      if(player.spin!==0) { player.yaw += player.spin*dt; player.spin *= Math.pow(0.88,dt*60); if(Math.abs(player.spin)<0.01) player.spin = 0; }
+
+      const nx = player.x + Math.sin(player.yaw)*player.speed*dt, nz = player.z + Math.cos(player.yaw)*player.speed*dt;
+      player.x = nx; player.z = nz;
+
+      const bound = WORLD_LIMIT-6;
+      if(player.x<-bound) { player.x = -bound; player.speed *= -0.3; }
+      if(player.x>bound) { player.x = bound; player.speed *= -0.3; }
+      if(player.z<-bound) { player.z = -bound; player.speed *= -0.3; }
+      if(player.z>bound) { player.z = bound; player.speed *= -0.3; }
+
+      // checkpoints
+      const cp = race.checkpoints[race.checkpointIndex];
+      if(cp) {
+        const d = Math.hypot(player.x-cp.x, player.z-cp.z);
+        if(d<cp.r+2) {
+          cp.passed = true;
+          race.checkpointIndex++;
+          if(race.checkpointIndex>=race.checkpoints.length) finishRace();
+        }
+      }
+      if(player.mesh) { player.mesh.position.set(player.x,0,player.z); player.mesh.rotation.y = player.yaw; }
+    }
+
+    // ---- TRAFFIC ----
+    function spawnTraffic(n) {
+      for(let i=0; i<n; i++) {
+        const car = new THREE.Group();
+        const bodyColor = Math.random()<0.5 ? 0x5ee6a8 : 0xff6f6f;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2,1,3), new THREE.MeshLambertMaterial({ color:bodyColor }));
+        body.position.set((Math.random()-0.5)*20,0.5,(Math.random()-0.5)*40); car.add(body);
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.3,0.4,12), new THREE.MeshLambertMaterial({ color:0x1a1c20 }));
+        wheel.position.set(0,0.3,1.5); wheel.rotation.z = Math.PI/2; car.add(wheel);
+        car.position.set((Math.random()-0.5)*20,0,(Math.random()-0.5)*40); trafficGroup.add(car);
+        trafficCars.push({ mesh:car, x:car.position.x, z:car.position.z, speed:Math.random()*15, dir:Math.random()<0.5?'E':'W', alive:true });
+      }
+    }
+    spawnTraffic(8);
+
+    // ---- UI HELPERS ----
+    function showToast(m) { const el=document.getElementById('status'); if(el){ el.textContent=m; el.style.opacity=1; setTimeout(()=>{el.style.opacity=0},2000); } }
+    function formatTime(s) { if(!isFinite(s))return'--:--.-'; const m=Math.floor(s/60),sec=s-m*60; return`${String(m).padStart(2,'0')}:${sec.toFixed(1).padStart(4,'0')}`; }
+
+    // ---- RACE ----
+    function startRace() {
+      if(race.active) finishRace();
+      else {
+        race.active=true; race.finished=false; race.startedAt=performance.now()/1000; race.elapsed=0; race.penalty=0; race.checkpointIndex=1; race.checkpoints[0].passed=true;
+        document.getElementById('timeDisplay').textContent=formatTime(0);
+        document.getElementById('raceName').textContent='Sunrise Sprint';
+        document.getElementById('raceDesc').textContent='Traffic-heavy loop';
+        document.getElementById('raceReward').textContent='Reward: $500';
+        document.getElementById('raceBanner').classList.add('visible');
+        showToast('Race started!');
+      }
+    }
+    function finishRace() {
+      race.active=false; race.finished=true;
+      race.lastFinishTime=race.elapsed+race.penalty;
+      economy.money+=economy.raceRewards.sprint; economy.earnedThisRace=economy.raceRewards.sprint;
+      document.getElementById('moneyVal').textContent=economy.money;
+      showToast('Race complete! +$'+economy.raceRewards.sprint);
+      race.bestTime=race.lastFinishTime<race.bestTime?race.lastFinishTime:race.bestTime;
+      document.getElementById('status').textContent='Time: '+formatTime(race.lastFinishTime)+' Best: '+formatTime(race.bestTime);
+      document.getElementById('raceBanner').classList.remove('visible');
+      race.active=false;
+    }
+    function attemptStartRace() { if(!race.active){ resetPlayer(); startRace(); } }
+
+    // ---- MAIN LOOP ----
+    let lastTime=performance.now()/1000;
+    function frame() {
+      requestAnimationFrame(frame);
+      const now=performance.now()/1000, dt=Math.min(0.05,now-lastTime); lastTime=now;
+
+      // traffic update
+      for(const c of trafficCars) {
+        if(!c.alive) continue;
+        c.x += c.dir==='E' ? c.speed*dt : -c.speed*dt;
+        c.mesh.position.x = c.x;
+        c.mesh.position.z += c.dir==='E' ? 0 : c.speed*dt*0.5;
+        if(Math.abs(c.x)>WORLD_LIMIT) { c.alive=false; }
+      }
+
+      // update player
+      updatePlayer(dt);
+
+      // render
+      renderer.render(scene,camera);
+    }
+    requestAnimationFrame(frame);
+  </script>
+
+</body>
+</html>
